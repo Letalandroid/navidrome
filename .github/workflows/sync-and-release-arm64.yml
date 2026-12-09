@@ -1,0 +1,88 @@
+name: Sync Upstream & Release ARM64
+
+on:
+  schedule:
+    # 05:00 UTC = 12:00 AM (America/Lima, -05:00)
+    - cron: '0 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-and-release-arm64
+  cancel-in-progress: false
+
+jobs:
+  sync-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sync with upstream navidrome/navidrome master
+        id: sync
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/navidrome/navidrome.git
+          git fetch upstream master
+          if git merge-base --is-ancestor upstream/master HEAD; then
+            echo "Already up to date with upstream/master."
+          else
+            git merge --no-edit upstream/master
+            git push origin master
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Check if ARM64 release already matches HEAD
+        id: check_release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          CURRENT_SHA="${{ steps.sync.outputs.sha }}"
+          RELEASE_SHA=$(gh release view arm64-latest --json body --jq '.body' 2>/dev/null | grep -oE '[0-9a-f]{40}' | head -n1 || true)
+          if [ "$RELEASE_SHA" = "$CURRENT_SHA" ] && [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
+            echo "Release arm64-latest already at $CURRENT_SHA, skipping build."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up QEMU & Docker Buildx
+        if: steps.check_release.outputs.skip != 'true'
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        if: steps.check_release.outputs.skip != 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build linux/arm64 binary
+        if: steps.check_release.outputs.skip != 'true'
+        run: |
+          make PLATFORMS="linux/arm64" docker-build
+          mkdir -p dist
+          cp ./binaries/navidrome dist/navidrome-linux-arm64
+          (cd dist && sha256sum navidrome-linux-arm64 > navidrome-linux-arm64.sha256)
+
+      - name: Publish arm64-latest release
+        if: steps.check_release.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SHA="${{ steps.sync.outputs.sha }}"
+          NOTES="Automated ARM64 build for commit ${SHA}"
+          if gh release view arm64-latest >/dev/null 2>&1; then
+            gh release edit arm64-latest --target master --notes "$NOTES"
+            gh release upload arm64-latest dist/navidrome-linux-arm64 dist/navidrome-linux-arm64.sha256 --clobber
+          else
+            gh release create arm64-latest dist/navidrome-linux-arm64 dist/navidrome-linux-arm64.sha256 \
+              --target master \
+              --title "ARM64 Latest" \
+              --notes "$NOTES"
+          fi
