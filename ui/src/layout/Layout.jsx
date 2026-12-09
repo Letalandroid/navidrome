@@ -8,6 +8,7 @@ import AppBar from './AppBar'
 import Notification from './Notification'
 import useCurrentTheme from '../themes/useCurrentTheme'
 import { useSearchRefocus } from '../common'
+import WrappedAnnouncementDialog from '../wrapped/WrappedAnnouncementDialog'
 
 const useStyles = makeStyles({
   root: { paddingBottom: (props) => (props.addPadding ? '80px' : 0) },
@@ -34,6 +35,7 @@ const Layout = (props) => {
         theme={theme}
         notification={Notification}
       />
+      <WrappedAnnouncementDialog />
     </HotKeys>
   )
 }
