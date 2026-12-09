@@ -28,8 +28,11 @@ const useStyle = makeStyles(
     player: {
       display: (props) => (props.visible ? 'block' : 'none'),
       '@media screen and (max-width:810px)': {
+        '& .play-sounds .sounds-icon': {
+          marginRight: '8px',
+        },
         '& .sound-operation': {
-          display: 'none',
+          width: '65px',
         },
       },
       '@media (prefers-reduced-motion)': {

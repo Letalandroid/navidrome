@@ -7,6 +7,7 @@ import {
   getResources,
 } from 'react-admin'
 import {
+  MdAutoAwesome,
   MdInfo,
   MdPerson,
   MdPhonelink,
@@ -134,6 +135,20 @@ const CustomUserMenu = ({ onClick, ...rest }) => {
       {config.devActivityPanel && permissions === 'admin' && <ActivityPanel />}
       <UserMenu {...rest}>
         <PersonalMenu sidebarIsOpen={true} onClick={onClick} />
+        {(() => {
+          const now = new Date()
+          return (
+            now.getMonth() === 11 && now.getDate() >= 1 && now.getDate() <= 15
+          )
+        })() && (
+          <MenuItemLink
+            to="/wrapped"
+            primaryText={translate('menu.wrapped.name')}
+            leftIcon={<MdAutoAwesome size={24} />}
+            onClick={onClick}
+            sidebarIsOpen={true}
+          />
+        )}
         {config.enableQuickConnect && (
           <DialogMenuItem
             label={translate('menu.quickConnect.name')}

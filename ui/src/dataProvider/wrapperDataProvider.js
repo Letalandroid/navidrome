@@ -233,6 +233,8 @@ const wrapperDataProvider = {
       body: JSON.stringify({ code }),
     }),
   inspect: (songId) => fetchData(`${REST_URL}/inspect?id=${songId}`),
+  getWrapped: (year, tzOffset = 0) =>
+    fetchData(`${REST_URL}/wrapped/${year}?tzOffset=${tzOffset}`),
   // The endpoint answers 204 with no body, but react-admin rejects any response without a
   // `data` key, so the id stands in for one.
   refreshMetadata: (resource, id) =>
