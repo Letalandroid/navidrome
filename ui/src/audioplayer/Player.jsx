@@ -252,12 +252,16 @@ const Player = () => {
       // Off for the queue restored at startup, so it does not start by itself
       autoPlayInitLoadPlayList: playerState.autoPlay !== false,
       extendsContent: (
-        <PlayerToolbar id={current.trackId} isRadio={current.isRadio} />
+        <PlayerToolbar
+          id={current.trackId}
+          isRadio={current.isRadio}
+          audioInstance={audioInstance}
+        />
       ),
       defaultVolume: isMobilePlayer ? 1 : playerState.volume,
       showMediaSession: !current.isRadio,
     }
-  }, [playerState, defaultOptions, isMobilePlayer])
+  }, [playerState, defaultOptions, isMobilePlayer, audioInstance])
 
   const onAudioListsChange = useCallback(
     (_, audioLists, audioInfo) => dispatch(syncQueue(audioInfo, audioLists)),
@@ -424,6 +428,24 @@ const Player = () => {
       audioInstance.volume = 1
     }
   }, [isMobilePlayer, audioInstance])
+
+  // Allow adjusting volume with the mouse wheel when hovering over the volume bar
+  useEffect(() => {
+    if (!audioInstance) return
+    const volumeEl = document.querySelector(
+      '.react-jinke-music-player-main .play-sounds',
+    )
+    if (!volumeEl) return
+    const handleWheel = (e) => {
+      e.preventDefault()
+      const step = 0.05
+      const delta = e.deltaY < 0 ? step : -step
+      const next = Math.min(1, Math.max(0, audioInstance.volume + delta))
+      audioInstance.volume = Math.round(next * 100) / 100
+    }
+    volumeEl.addEventListener('wheel', handleWheel, { passive: false })
+    return () => volumeEl.removeEventListener('wheel', handleWheel)
+  }, [audioInstance, visible])
 
   // Report every seek (including programmatic ones the library does not surface
   // via onAudioSeeked, e.g. restartCurrentOnPrev). Debounce coalesces drag
