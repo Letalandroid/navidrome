@@ -5,11 +5,13 @@ import clsx from 'clsx'
 import { useTranslate, MenuItemLink, getResources } from 'react-admin'
 import ViewListIcon from '@material-ui/icons/ViewList'
 import AlbumIcon from '@material-ui/icons/Album'
+import { MdAutoAwesome } from 'react-icons/md'
 import SubMenu from './SubMenu'
 import { humanize, pluralize } from 'inflection'
 import albumLists from '../album/albumLists'
 import PlaylistsSubMenu from './PlaylistsSubMenu'
 import LibrarySelector from '../common/LibrarySelector'
+import { isWrappedActive } from '../wrapped/wrappedWindow'
 import config from '../config'
 
 const useStyles = makeStyles((theme) => ({
@@ -126,6 +128,16 @@ const Menu = ({ dense = false }) => {
         )}
       </SubMenu>
       {resources.filter(subItems(undefined)).map(renderResourceMenuItemLink)}
+      {isWrappedActive() && (
+        <MenuItemLink
+          to="/wrapped"
+          activeClassName={classes.active}
+          primaryText={translate('menu.wrapped.name')}
+          leftIcon={<MdAutoAwesome size={24} />}
+          sidebarIsOpen={open}
+          dense={dense}
+        />
+      )}
       {config.devSidebarPlaylists && open ? (
         <>
           <Divider />

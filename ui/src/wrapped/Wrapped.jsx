@@ -26,6 +26,7 @@ import {
 import { useDirectDataProvider } from '../dataProvider'
 import { playTracks } from '../actions'
 import subsonic from '../subsonic'
+import { isWrappedActive } from './wrappedWindow'
 
 const SLIDE_DURATION_MS = 8500
 const GRADIENTS = [
@@ -395,9 +396,7 @@ const Wrapped = () => {
   const { year: routeYear } = useParams()
   const currentYear = new Date().getFullYear()
   const selectedYear = routeYear ? parseInt(routeYear, 10) : currentYear
-  const now = new Date()
-  const isWrappedWindow =
-    now.getMonth() === 11 && now.getDate() >= 1 && now.getDate() <= 15
+  const isWrappedWindow = isWrappedActive()
 
   const [summary, setSummary] = useState(null)
   const [loading, setLoading] = useState(isWrappedWindow)
@@ -563,11 +562,10 @@ const Wrapped = () => {
           <Box my="auto" textAlign="center" className={classes.slideStage}>
             <MdAutoAwesome size={56} />
             <Typography variant="h5" gutterBottom style={{ fontWeight: 800 }}>
-              Navidrome Wrapped
+              {translate('wrapped.notReadyTitle')}
             </Typography>
             <Typography variant="body1" style={{ opacity: 0.9 }}>
-              Wrapped is available from December 1 to December 15 (covering
-              January 1 – November 30).
+              {translate('wrapped.notReadySubtitle')}
             </Typography>
           </Box>
         </Box>

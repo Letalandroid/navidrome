@@ -707,6 +707,12 @@
     }
   },
   "wrapped": {
+    "notReadyTitle": "Wrapped is not ready yet",
+    "notReadySubtitle": "Your Wrapped is currently being built. Check back between December 1 and December 15!",
+    "popupTitle": "Your %{year} Wrapped is here!",
+    "popupSubtitle": "Discover your top songs, artists, genres, and listening habits from January to November.",
+    "popupOpen": "View Wrapped",
+    "popupLater": "Later",
     "emptyTitle": "No listening history for %{year}",
     "emptySubtitle": "Play some tracks to start building your Wrapped!",
     "getReady": "Get ready, %{name}",
