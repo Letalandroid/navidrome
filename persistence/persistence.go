@@ -39,6 +39,7 @@ type SQLStore struct {
 	artwork      func() model.ArtworkRepository
 	artworkQueue func() model.ArtworkQueueRepository
 	grant        func() model.GrantRepository
+	userIdentity func() model.UserIdentityRepository
 	wrapped      func() model.WrappedRepository
 }
 
@@ -77,6 +78,7 @@ func newSQLStore(db sqlb.DBTX) *SQLStore {
 	s.artwork = sync.OnceValue(func() model.ArtworkRepository { return newArtworkRepository(db) })
 	s.artworkQueue = sync.OnceValue(func() model.ArtworkQueueRepository { return newArtworkQueueRepository(db) })
 	s.grant = sync.OnceValue(func() model.GrantRepository { return newGrantRepository(db) })
+	s.userIdentity = sync.OnceValue(func() model.UserIdentityRepository { return newUserIdentityRepository(db) })
 	s.wrapped = sync.OnceValue(func() model.WrappedRepository { return newWrappedRepository(db) })
 	return s
 }
@@ -171,6 +173,10 @@ func (s *SQLStore) ArtworkQueue() model.ArtworkQueueRepository {
 
 func (s *SQLStore) Grant() model.GrantRepository {
 	return s.grant()
+}
+
+func (s *SQLStore) UserIdentity() model.UserIdentityRepository {
+	return s.userIdentity()
 }
 
 func (s *SQLStore) Wrapped() model.WrappedRepository {

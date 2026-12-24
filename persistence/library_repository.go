@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,8 +37,18 @@ func ClearLibraryPathCache() {
 	clear(libCache)
 }
 
+// libraryNameOrder is the default order of every library listing, and what a sort by name maps to.
+const libraryNameOrder SQL = "(library.name collate nocase)"
+
 func newLibraryRepository(db DBTX, artist *artistRepository) model.LibraryRepository {
-	return &libraryRepository{newRepository[model.Library](db, "library", tableConfig{}), artist}
+	cfg := tableConfig{sorts: map[string]SQL{"name": libraryNameOrder}}
+	return &libraryRepository{newRepository[model.Library](db, "library", cfg), artist}
+}
+
+// lastScanOrNever is col, a library's last_scan_at, or the lowest time when it was never scanned, so
+// "changed since the last scan" stays one comparison an index can serve.
+func lastScanOrNever(col SQL) SQL {
+	return "ifnull(" + col + ", -9223372036854775808)"
 }
 
 func (r *libraryRepository) Get(ctx context.Context, id int) (*model.Library, error) {
@@ -116,10 +128,23 @@ func (r *libraryRepository) Put(ctx context.Context, l *model.Library, colsToUpd
 				}
 			}
 		}
+		var oldPath string
+		if slices.Contains(cols, "path") {
+			current, getErr := r.Get(ctx, l.ID)
+			if getErr != nil && !errors.Is(getErr, model.ErrNotFound) {
+				return getErr
+			}
+			if current != nil {
+				oldPath = current.Path
+			}
+		}
 		sq := Update(r.tableName).Model(l, append(cols, "updated_at")...).Where(Eq{"id": l.ID})
 		rowsAffected, updateErr := r.executeSQL(ctx, sq)
 		if updateErr != nil {
 			return updateErr
+		}
+		if oldPath != "" {
+			r.moveArtworkSources(ctx, oldPath, l.Path)
 		}
 
 		// If no rows were affected, the record doesn't exist, so insert it
@@ -160,13 +185,13 @@ func (r *libraryRepository) StoreMusicFolder(ctx context.Context) error {
 	if needsUpdate, err := r.exists(ctx, changed); err != nil || !needsUpdate {
 		return err
 	}
+	defaultLib, err := r.Get(ctx, model.DefaultLibraryID)
+	if err != nil {
+		return err
+	}
 	owner, err := r.queryOne[model.Library](ctx, r.newSelect(ctx).Columns("id", "name").Where(Eq{"path": folder}))
 	switch {
 	case err == nil:
-		defaultLib, err := r.Get(ctx, model.DefaultLibraryID)
-		if err != nil {
-			return err
-		}
 		return fmt.Errorf("the configured MusicFolder %q is already used by library %q (id %d): set MusicFolder back to %q, or change or remove library %q",
 			folder, owner.Name, owner.ID, defaultLib.Path, owner.Name)
 	case !errors.Is(err, model.ErrNotFound):
@@ -176,12 +201,40 @@ func (r *libraryRepository) StoreMusicFolder(ctx context.Context) error {
 		Set("updated_at", time.Now()).
 		Where(changed)
 	rowsAffected, err := r.executeSQL(ctx, sq)
-	if err == nil && rowsAffected > 0 {
-		libLock.Lock()
-		defer libLock.Unlock()
-		libCache[model.DefaultLibraryID] = folder
+	if err != nil || rowsAffected == 0 {
+		return err
 	}
-	return err
+	libLock.Lock()
+	libCache[model.DefaultLibraryID] = folder
+	libLock.Unlock()
+	r.moveArtworkSources(ctx, defaultLib.Path, folder)
+	return nil
+}
+
+// moveArtworkSources repoints the item_artwork sources under a library's oldPath to its newPath.
+// It is best-effort: a row it misses is re-resolved when it fails to open.
+func (r *libraryRepository) moveArtworkSources(ctx context.Context, oldPath, newPath string) {
+	// Sources are stored as OS paths, so a storage URL root has no matching prefix.
+	if strings.Contains(oldPath, "://") || strings.Contains(newPath, "://") {
+		return
+	}
+	oldPrefix, newPrefix := dirPrefix(oldPath), dirPrefix(newPath)
+	// A root moved into or out of itself was re-pointed, not moved: its rows may still be valid.
+	if strings.HasPrefix(oldPrefix, newPrefix) || strings.HasPrefix(newPrefix, oldPrefix) {
+		return
+	}
+	sq := Update(itemArtworkTable).
+		Set("source_path", Expr("? || substr(source_path, length(?) + 1)", newPrefix, oldPrefix)).
+		Where(And{Expr("substr(source_path, 1, length(?)) = ?", oldPrefix, oldPrefix), NotEq{"source": "upload"}})
+	if _, err := r.executeSQL(ctx, sq); err != nil {
+		log.Warn(ctx, "Could not move artwork sources to the new library path", "oldPath", oldPath, "newPath", newPath, err)
+	}
+}
+
+// dirPrefix matches the start of the paths filepath.Join builds under root, whatever separator root ends with.
+func dirPrefix(root string) string {
+	sep := string(filepath.Separator)
+	return strings.TrimSuffix(filepath.Clean(root), sep) + sep
 }
 
 func (r *libraryRepository) AddArtist(ctx context.Context, id int, artistID string) error {
@@ -324,6 +377,9 @@ func (r *libraryRepository) Delete(ctx context.Context, id int) error {
 
 func (r *libraryRepository) GetAll(ctx context.Context, ops ...model.QueryOptions) (model.Libraries, error) {
 	sq := r.newSelect(ctx, ops...).Columns("*")
+	if len(ops) == 0 || ops[0].Sort == "" {
+		sq = sq.OrderBy(libraryNameOrder)
+	}
 	return r.queryAll[model.Libraries](ctx, sq)
 }
 

@@ -18,7 +18,7 @@ type Album struct {
 
 	ID            string `db:"id" json:"id"`
 	LibraryID     int    `db:"library_id" json:"libraryId"`
-	LibraryPath   string `db:",readonly" json:"libraryPath" hash:"ignore"`
+	LibraryPath   string `db:",readonly" json:"libraryPath,omitempty" hash:"ignore"`
 	LibraryName   string `db:",readonly" json:"libraryName" hash:"ignore"`
 	Name          string `db:"name" json:"name"`
 	EmbedArtPath  string `db:"embed_art_path" json:"-"`
@@ -145,7 +145,9 @@ type Albums []Album
 type AlbumCursor = iter.Seq2[Album, error]
 
 type AlbumRepository interface {
+	HasCriteriaField(name string) bool
 	rest.Repository[Album]
+	CriteriaRepository[Albums]
 	CountAll(ctx context.Context, options ...QueryOptions) (int64, error)
 	Exists(ctx context.Context, id string) (bool, error)
 	Put(ctx context.Context, m *Album) error

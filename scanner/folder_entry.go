@@ -59,6 +59,17 @@ type folderEntry struct {
 	missingTracks       []*model.MediaFile
 }
 
+// newlyMissingTracks returns the missing tracks that were not already marked missing by an earlier scan.
+func (f *folderEntry) newlyMissingTracks() []*model.MediaFile {
+	var tracks []*model.MediaFile
+	for _, mf := range f.missingTracks {
+		if !mf.Missing {
+			tracks = append(tracks, mf)
+		}
+	}
+	return tracks
+}
+
 func (f *folderEntry) hasNoFiles() bool {
 	return len(f.audioFiles) == 0 && len(f.imageFiles) == 0 && len(f.playlistFiles) == 0
 }
@@ -87,10 +98,16 @@ func (f *folderEntry) imagesChanged() (changed, artistImage bool) {
 	if len(prevNames) == 0 && len(newNames) == 0 {
 		return false, false
 	}
-	if slices.Equal(prevNames, newNames) && f.prevImagesUpdatedAt.Equal(f.imagesUpdatedAt) {
+	if slices.Equal(prevNames, newNames) && storedTime(f.prevImagesUpdatedAt).Equal(storedTime(f.imagesUpdatedAt)) {
 		return false, false
 	}
 	return true, slices.ContainsFunc(slices.Concat(prevNames, newNames), artwork.IsArtistImageFile)
+}
+
+// storedTime is t at the millisecond precision the database keeps, to compare a file time with its
+// stored copy.
+func storedTime(t time.Time) time.Time {
+	return t.Truncate(time.Millisecond)
 }
 
 func (f *folderEntry) toFolder() *model.Folder {

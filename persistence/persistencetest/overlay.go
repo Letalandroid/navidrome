@@ -60,6 +60,7 @@ type Repos struct {
 	Artwork        func(model.ArtworkRepository) model.ArtworkRepository
 	ArtworkQueue   func(model.ArtworkQueueRepository) model.ArtworkQueueRepository
 	Grant          func(model.GrantRepository) model.GrantRepository
+	UserIdentity   func(model.UserIdentityRepository) model.UserIdentityRepository
 	Wrapped        func(model.WrappedRepository) model.WrappedRepository
 }
 
@@ -167,6 +168,10 @@ func (s *stubbed) ArtworkQueue() model.ArtworkQueueRepository {
 
 func (s *stubbed) Grant() model.GrantRepository {
 	return wrapRepo(s.repos.Grant, s.DataStore.Grant())
+}
+
+func (s *stubbed) UserIdentity() model.UserIdentityRepository {
+	return wrapRepo(s.repos.UserIdentity, s.DataStore.UserIdentity())
 }
 
 func (s *stubbed) Wrapped() model.WrappedRepository {

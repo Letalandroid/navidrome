@@ -13,7 +13,15 @@ import (
 
 type eventCtxKey string
 
-const broadcastToAllKey eventCtxKey = "broadcastToAll"
+const (
+	broadcastToAllKey eventCtxKey = "broadcastToAll"
+	adminsOnlyKey     eventCtxKey = "adminsOnly"
+)
+
+// ToAdmins marks ctx so that the event reaches only admins' clients.
+func ToAdmins(ctx context.Context) context.Context {
+	return context.WithValue(ctx, adminsOnlyKey, true)
+}
 
 // broadcastToAll marks ctx so that the event also reaches the sender's own client and other users' clients.
 func broadcastToAll(ctx context.Context) context.Context {
@@ -68,6 +76,7 @@ type RefreshResource struct {
 	resources map[string][]string
 }
 
+// NowPlayingCount covers playback in every library, so send it only with ToAdmins.
 type NowPlayingCount struct {
 	baseEvent
 	Count int `json:"count"`

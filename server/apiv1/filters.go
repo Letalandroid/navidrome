@@ -1,6 +1,7 @@
 package apiv1
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -12,8 +13,9 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/google/uuid"
 	"github.com/navidrome/navidrome/consts"
+	"github.com/navidrome/navidrome/model"
 	"github.com/navidrome/navidrome/model/criteria"
-	"github.com/navidrome/navidrome/utils/gg"
+	"github.com/navidrome/navidrome/model/id"
 )
 
 // operatorsByType lists the filter operators each field type allows, in the order clients see them.
@@ -69,7 +71,7 @@ func checkOperators(doc *openapi3.T) error {
 
 // parseFilters compiles filters to one criteria expression: filters on different fields must all match, and
 // filters on the same field match when any of them does.
-func (f trackFields) parseFilters(filters []string) (criteria.All, error) {
+func (f entityFields) parseFilters(filters []string) (criteria.All, error) {
 	var paths []string
 	byPath := map[string]criteria.Any{}
 	for _, filter := range filters {
@@ -83,70 +85,86 @@ func (f trackFields) parseFilters(filters []string) (criteria.All, error) {
 		byPath[path] = append(byPath[path], expr)
 	}
 	all := make(criteria.All, 0, len(paths))
+	credits := map[string]*criteria.Credit{}
 	for _, path := range paths {
-		all = append(all, byPath[path])
+		terms := byPath[path]
+		_, field, _ := f.queryField(path)
+		role := strings.TrimSuffix(strings.TrimSuffix(field, ".subrole"), "_id")
+		if _, ok := model.AllRoles[role]; !ok || excludesOnly(terms) {
+			all = append(all, terms)
+			continue
+		}
+		if credits[role] == nil {
+			credits[role] = &criteria.Credit{Role: role}
+			all = append(all, credits[role])
+		}
+		credits[role].Filters = append(credits[role].Filters, terms)
 	}
 	return all, nil
 }
 
+// excludesOnly identifies item-wide constraints that need no matching credit.
+func excludesOnly(terms criteria.Any) bool {
+	for _, term := range terms {
+		if _, negative := term.(criteria.IsNot); !negative {
+			return false
+		}
+	}
+	return true
+}
+
 // parseFilter reads field:operator:value, where a missing or unknown operator means eq of all after the field.
-func (f trackFields) parseFilter(filter string) (string, criteria.Expression, error) {
+func (f entityFields) parseFilter(filter string) (string, criteria.Expression, error) {
 	path, rest, ok := strings.Cut(filter, ":")
 	if !ok {
-		return "", nil, invalidFilter(filter, "expected field:operator:value")
+		return "", nil, invalidFilter("expected field:operator:value")
 	}
+	path = cmp.Or(f.aliases[path], path)
 	prefix, value, hasOp := strings.Cut(rest, ":")
 	op := FilterOperator(prefix)
 	unknownOp := hasOp && !op.Valid()
 	if !hasOp || unknownOp {
 		op, value = FilterOperatorEq, rest
 	}
-	field, t, ops, ok := f.filterField(path)
+	key, field, t := f.queryField(path)
+	ops, ok := f.operators(key, t)
 	if !ok {
-		return "", nil, invalidFilter(filter, "unknown field")
+		return "", nil, invalidFilter("unknown field")
 	}
 	if !slices.Contains(ops, op) {
-		return "", nil, invalidFilter(filter, fmt.Sprintf("%s does not allow %s", path, op))
+		return "", nil, invalidFilter("the field does not allow this operator")
 	}
-	v, err := parseFilterValue(t, op, value)
+	v, err := parseFilterValue(path, t, op, value)
 	if err != nil {
 		if unknownOp {
-			return "", nil, invalidFilter(filter, fmt.Sprintf("unknown operator %q, or %v", prefix, err))
+			return "", nil, invalidFilter("unknown operator")
 		}
-		return "", nil, invalidFilter(filter, err.Error())
+		r, _ := errors.AsType[rule](err)
+		return "", nil, invalidFilter(cmp.Or(r, "invalid value"))
 	}
 	if f.float32[path] {
 		v = toFloat32(v)
 	}
-	if path == "explicitStatus" {
-		if v, err = toStoredExplicitStatus(v); err != nil {
-			return "", nil, invalidFilter(filter, err.Error())
-		}
+	if (key == "tags.*" || key == "genres.name") && t == FieldTypeString && slices.Contains(tagIDOperators, op) &&
+		hasTagIDs(field) {
+		// Stored ids hash the lowercased value, so matching the value's id ignores case.
+		field, v = field+"_id", tagIDs(field, v)
 	}
 	expr := filterExprs[op](field, v)
 	if zero, ok := zeroValues[t]; ok && f.nullable[path] && !nullColumns[path] {
 		// The response sends a nullable field's zero value as null, which no filter matches.
 		expr = criteria.All{expr, criteria.IsNot{field: zero}}
 	}
-	top, rest, _ := strings.Cut(path, ".")
-	if top == "participants" {
-		role, _, _ := strings.Cut(rest, ".")
-		top += "." + role
-	}
-	if hidden, ok := placeholders[top]; ok {
+	top, _, _ := strings.Cut(path, ".")
+	if hidden, ok := f.placeholders[top]; ok {
 		expr = criteria.All{expr, hidden}
 	}
 	return path, expr, nil
 }
 
-// placeholders leaves out the scanner placeholders toTrack hides, by the property that hides them.
-var placeholders = map[string]criteria.Expression{
-	"release":                    criteria.IsNot{"album": consts.UnknownAlbum},
-	"artists":                    criteria.IsNot{"artist_id": consts.UnknownArtistID},
-	"releaseArtists":             criteria.IsNot{"albumartist_id": consts.UnknownArtistID},
-	"participants.artist":        criteria.IsNot{"artist_id": consts.UnknownArtistID},
-	"participants.releaseartist": criteria.IsNot{"albumartist_id": consts.UnknownArtistID},
-}
+// trackPlaceholders leaves out the [Unknown Album] placeholder toTrack hides. The criteria skip the [Unknown Artist]
+// (HideUnknownArtist), so a track it alone credits filters as one with no artist, as the response shows it.
+var trackPlaceholders = map[string]criteria.Expression{"release": criteria.IsNot{"album": consts.UnknownAlbum}}
 
 var zeroValues = map[FieldType]any{FieldTypeInteger: 0, FieldTypeNumber: 0, FieldTypeString: "", FieldTypeUuid: "",
 	FieldTypeDate: ""}
@@ -155,51 +173,32 @@ var zeroValues = map[FieldType]any{FieldTypeInteger: 0, FieldTypeNumber: 0, Fiel
 var nullColumns = map[string]bool{"replayGain.trackGain": true, "replayGain.trackPeak": true,
 	"replayGain.albumGain": true, "replayGain.albumPeak": true}
 
-// toStoredExplicitStatus turns the explicit statuses the API sends into the ones the database holds.
-func toStoredExplicitStatus(v any) (any, error) {
-	if list, ok := v.([]any); ok {
-		for i := range list {
-			s, err := toStoredExplicitStatus(list[i])
-			if err != nil {
-				return nil, err
-			}
-			list[i] = s
+// tagIDs returns the stored ids of the tag values in v, a value or a list of values.
+func tagIDs(tag string, v any) any {
+	if values, isList := v.([]any); isList {
+		ids := make([]any, len(values))
+		for i, value := range values {
+			ids[i] = id.NewTagID(tag, fmt.Sprint(value))
 		}
-		return list, nil
+		return ids
 	}
-	for stored, sent := range explicitStatuses {
-		if v == sent {
-			return stored, nil
-		}
-	}
-	return nil, fmt.Errorf("%q is not explicit or clean", v)
+	return id.NewTagID(tag, fmt.Sprint(v))
 }
 
-// filterField resolves a filter path to its criteria field, its type and its operators.
-func (f trackFields) filterField(path string) (field string, t FieldType, ops []FilterOperator, ok bool) {
-	key, field, dynamic := expand(path)
-	if !dynamic {
-		key, field = path, trackCriteriaFields[path]
-	}
-	t = gg.If(key == "tags.*", tagType(field), f.types[key])
-	ops, ok = f.operators(key, t)
-	return field, t, ops, ok
-}
-
-func parseFilterValue(t FieldType, op FilterOperator, raw string) (any, error) {
+func parseFilterValue(path string, t FieldType, op FilterOperator, raw string) (any, error) {
 	if op != FilterOperatorIn && op != FilterOperatorNotIn && op != FilterOperatorBetween {
-		return parseFilterScalar(t, raw)
+		return parseFilterScalar(path, t, raw)
 	}
 	parts, err := splitList(raw)
 	if err != nil {
 		return nil, err
 	}
 	if op == FilterOperatorBetween && len(parts) != 2 {
-		return nil, errors.New("between takes two values, low,high")
+		return nil, rule("between takes two values, low,high")
 	}
 	values := make([]any, len(parts))
 	for i, part := range parts {
-		v, err := parseFilterScalar(t, part)
+		v, err := parseFilterScalar(path, t, part)
 		if err != nil {
 			return nil, err
 		}
@@ -219,7 +218,7 @@ func splitList(raw string) ([]string, error) {
 			part.Reset()
 		case '\\':
 			if i+1 == len(raw) || (raw[i+1] != ',' && raw[i+1] != '\\') {
-				return nil, errors.New(`a \ must come before a , or another \ in a list`)
+				return nil, rule(`a \ must come before a , or another \ in a list`)
 			}
 			i++
 			part.WriteByte(raw[i])
@@ -243,30 +242,32 @@ func toFloat32(v any) any {
 	return v
 }
 
-func parseFilterScalar(t FieldType, raw string) (any, error) {
+func parseFilterScalar(path string, t FieldType, raw string) (any, error) {
 	switch t {
+	case FieldTypeRef:
+		return nil, rule("filter a reference by id or name")
 	case FieldTypeInteger:
 		n, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil {
-			return nil, fmt.Errorf("%q is not an integer", raw)
+			return nil, rule("value is not an integer")
 		}
 		return n, nil
 	case FieldTypeNumber:
 		n, err := strconv.ParseFloat(raw, 64)
 		if err != nil || math.IsInf(n, 0) || math.IsNaN(n) {
-			return nil, fmt.Errorf("%q is not a number", raw)
+			return nil, rule("value is not a number")
 		}
 		return n, nil
 	case FieldTypeBoolean:
 		b, ok := map[string]bool{"true": true, "false": false}[raw]
 		if !ok {
-			return nil, fmt.Errorf("%q is not true or false", raw)
+			return nil, rule("value is not true or false")
 		}
 		return b, nil
 	case FieldTypeUuid:
 		u, err := uuid.Parse(raw)
 		if err != nil {
-			return nil, fmt.Errorf("%q is not a UUID", raw)
+			return nil, rule("value is not a UUID")
 		}
 		return u.String(), nil
 	case FieldTypeDate:
@@ -275,20 +276,34 @@ func parseFilterScalar(t FieldType, raw string) (any, error) {
 				return raw, nil
 			}
 		}
-		return nil, fmt.Errorf("%q is not a date, as YYYY, YYYY-MM or YYYY-MM-DD", raw)
+		return nil, rule("value is not a date, as YYYY, YYYY-MM or YYYY-MM-DD")
 	case FieldTypeDateTime:
 		for _, layout := range []string{time.DateOnly, time.RFC3339} {
 			if d, err := time.Parse(layout, raw); err == nil {
-				// The database compares timestamps as text, and stores them in the server's zone.
-				return d.In(time.Local), nil
+				return d, nil
 			}
 		}
-		return nil, fmt.Errorf("%q is not a date or an RFC 3339 timestamp", raw)
+		return nil, rule("value is not a date or an RFC 3339 timestamp")
 	case FieldTypeString:
+		switch path {
+		case "roles":
+			role, ok := apiRoles()[raw]
+			if !ok {
+				return nil, rule("unknown artist role")
+			}
+			return role.String(), nil
+		case "explicitStatus":
+			for stored, sent := range explicitStatuses {
+				if raw == sent {
+					return stored, nil
+				}
+			}
+			return nil, rule("value is not explicit or clean")
+		}
 	}
 	return raw, nil
 }
 
-func invalidFilter(filter, msg string) error {
-	return validationFailed(ValidationError{Field: "filter", Message: fmt.Sprintf("%q: %s", filter, msg)})
+func invalidFilter(msg rule) error {
+	return validationFailed(ValidationError{Field: "filter", Message: string(msg)})
 }

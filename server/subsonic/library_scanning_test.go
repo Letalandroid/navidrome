@@ -2,7 +2,6 @@ package subsonic
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 
@@ -89,7 +88,7 @@ var _ = Describe("LibraryScanning", func() {
 				response, err := startScan(query)
 				Expect(response).To(BeNil())
 				var subErr subError
-				Expect(errors.As(err, &subErr)).To(BeTrue())
+				Expect(err).To(BeAssignableToError(&subErr))
 				Expect(subErr.code).To(Equal(code))
 			},
 			Entry("invalid target format", "?target=1MusicRock", responses.ErrorGeneric),
@@ -114,4 +113,16 @@ var _ = Describe("LibraryScanning", func() {
 			Expect(scanFoldersTargets()).To(Equal([]model.ScanTarget{{LibraryID: 1, FolderPath: ""}}))
 		})
 	})
+
+	DescribeTable("GetScanStatus sends the scan error",
+		func(user model.User, expected string) {
+			ms.SetLastError("stat /mnt/music: no such file or directory")
+			r := httptest.NewRequestWithContext(request.WithUser(ctx, user), http.MethodGet, "/rest/getScanStatus", nil)
+			resp, err := api.GetScanStatus(r)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(resp.ScanStatus.Error).To(Equal(expected))
+		},
+		Entry("to an admin", model.User{ID: "admin-id", IsAdmin: true}, "stat /mnt/music: no such file or directory"),
+		Entry("not to a regular user", model.User{ID: "user-id"}, ""),
+	)
 })
